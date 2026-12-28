@@ -1,45 +1,47 @@
 # HP5 Recompiled
 
-**Harry Potter and the Order of the Phoenix** для Windows x64. Неофициальный порт версии Xbox 360 на базе [ReXGlue](https://github.com/rexglue/rexglue-sdk). Лаунчер собирает игру на вашем компьютере из вашей копии диска.
+**Harry Potter and the Order of the Phoenix** for Windows x64. This unofficial port uses [ReXGlue](https://github.com/rexglue/rexglue-sdk) to recompile the Xbox 360 version on your PC from your own copy of the game.
 
-[**Скачать лаунчер · 0.7 beta**](https://github.com/axii169/HP5-Recompiled/releases/latest) · [Установка](#установка) · [Обновление](#обновление) · [Сообщить об ошибке](https://github.com/axii169/HP5-Recompiled/issues/new)
+[**Download the launcher**](https://github.com/axii169/HP5-Recompiled/releases/latest) · [Installation](#installation) · [Updating](#updating) · [Report a bug](https://github.com/axii169/HP5-Recompiled/issues/new)
 
-![Хогвартс в HP5 Recompiled с включённым DLAA](hogwarts.png)
+![Hogwarts in HP5 Recompiled with DLAA enabled](hogwarts.png)
 
-## Что изменилось
+## Features
 
-- **Частота кадров.** В игре и меню можно выбрать 30 FPS, 60 FPS или снять ограничение. Шаг симуляции остаётся прежним. Записанные ролики идут в 30 FPS.
-- **Графика.** Разрешение рендера настраивается отдельно от размера окна. Есть полноэкранный режим, VSync, анизотропная фильтрация 16×, FXAA, SMAA, FSR 3.1 Native AA и DLAA на совместимых GeForce RTX. Можно включить или отключить свечение (Bloom), затенение (GTAO), глубину резкости в диалогах и «Цвета как в фильме». Увеличена дальность прорисовки, улучшены тени.
-- **Перевод.** Русские голоса и текст взяты из ПК-версии. Можно оставить английскую озвучку с русскими субтитрами или выбрать обратное сочетание.
-- **Управление.** Игра сама переключается между геймпадом и клавиатурой с мышью. Для клавиатуры и мыши используются значки из ПК-версии. При подключении геймпада PlayStation появляются соответствующие значки кнопок. Вибрацию можно отключить в настройках.
-- **Достижения.** В меню паузы есть список достижений Xbox 360 с оригинальными значками. Прогресс хранится локально.
+- **Frame rate.** Choose 30 FPS, 60 FPS or an uncapped frame rate for gameplay and menus. The simulation runs at the same speed in all three modes. Pre-rendered videos play at 30 FPS.
+- **Graphics.** Set the rendering resolution independently of the window size. The port supports fullscreen mode, VSync, 16× anisotropic filtering, FXAA, SMAA, FSR 3.1 Native AA and DLAA on compatible GeForce RTX cards. You can toggle bloom, ambient occlusion (GTAO), depth of field during dialogue and color grading inspired by the fifth film. The port also increases draw distance and improves shadow quality.
+- **Languages.** The game text and launcher are available in English, Russian, German, French, Spanish and Italian. Choose English or Russian voices independently of the text language. The Russian text and voice acting come from the PC version.
+- **Controls.** The game switches automatically between a controller and keyboard and mouse. It shows the original PC icons for keyboard and mouse controls and PlayStation button prompts for DualShock and DualSense controllers. You can turn off vibration in the settings.
+- **Achievements.** The pause menu lists the Xbox 360 achievements with their original icons. Progress is stored locally.
 
-![Настройки игры с русским интерфейсом и английскими голосами](options.png)
+![Game settings with Russian text and English voices](options.png)
 
-## Обновление
+## Updating
 
-Для перехода с 0.6.6 закройте игру и замените старый лаунчер [новым](https://github.com/axii169/HP5-Recompiled/releases/latest/download/HP5.Launcher.exe) рядом с папкой `Game`. Запустите его и нажмите **«Обновить игру»**. ISO не нужен. Сохранения и настройки останутся на месте.
+If you have 0.6.6, 0.7 or 0.7.1, close the game and replace the old launcher next to the `Game` folder with the [latest launcher](https://github.com/axii169/HP5-Recompiled/releases/latest). Run it and click **Update game**. You don’t need the ISO again. Your saves and settings will be preserved.
 
-## Установка
+## Installation
 
-Понадобятся собственная копия игры для **Xbox 360** в виде ISO или распакованной папки, Windows x64 и интернет на время установки.
+You’ll need Windows x64, an internet connection during installation, 22 GiB of free space and your own **Xbox 360** copy of the game as an ISO or an extracted game folder.
 
-1. Скачайте только [**HP5.Launcher.exe**](https://github.com/axii169/HP5-Recompiled/releases/latest/download/HP5.Launcher.exe) из [последнего релиза](https://github.com/axii169/HP5-Recompiled/releases/latest). Сохраните его в отдельной папке с правом записи.
-2. Запустите лаунчер и перетащите в окно ISO или папку с игрой. Если рядом с лаунчером лежит один ISO, он найдётся автоматически.
-3. Нажмите **«Установить игру»**. Лаунчер проверит файлы, скачает около 1,37 ГБ и соберёт игру. Если английские ресурсы в образе заменены, потребуется ещё 361 МБ. Дождитесь завершения сборки.
-4. Нажмите **«Играть»**.
+1. Download **HP5.Launcher.exe** from the [latest release](https://github.com/axii169/HP5-Recompiled/releases/latest). Save it in a separate folder you can write to.
+2. Run the launcher and drag your ISO or extracted game folder into the window. The launcher automatically detects a single ISO placed next to it.
+3. Choose the launcher language and click **Install game**. The launcher checks your files, downloads the build tools (637 MB) and builds the game. Selecting Russian adds a 728 MB voice download. If the English assets in your copy were replaced, the launcher downloads another 361 MB to restore them.
+4. When the build finishes, click **Play**.
 
-Сохранения лежат в `Game/saves`. Перед переносом игры скопируйте эту папку. Для смены языка или разрешения рендера подтвердите выбор в настройках и перезапустите игру.
+Russian subtitles work with English audio without the voice download. To add Russian voices later, switch the launcher language to Russian. Once the download finishes, select the voice language in the game settings. Restart the game after changing the text language, voice language or rendering resolution.
+
+Saves are stored in `Game/saves`. Back up this folder before moving the game.
 
 <details>
-<summary>Совместимость образов и ошибки установки</summary>
+<summary>Disc compatibility and troubleshooting</summary>
 
-Проверены издания с Title ID `45410819` и Media ID `1CA0ED5C` или `3FD5397D`. Образы с изменённым исполняемым кодом или повреждёнными архивами могут не подойти. Файлы ПК-версии для установки не подходят.
+Tested editions have Title ID `45410819` and Media ID `1CA0ED5C` or `3FD5397D`. Modified executables and damaged archives may prevent installation. The launcher only accepts Xbox 360 game files.
 
-Если сборка остановилась, загляните в `build.log`. В сообщении об ошибке укажите версию порта, издание игры, видеокарту и шаг, на котором возникла проблема. Уберите личные пути из лога. Не прикладывайте ISO и файлы игры.
+If installation stops, check `.hp5-cache/install.log` next to the launcher. If compilation has started, also check `build.log`. When reporting a bug, include the port version, game edition, graphics card and the step where the problem occurred. Remove personal file paths from logs before sharing them. Please leave out the ISO and game files.
 
 </details>
 
 ---
 
-Независимый фанатский проект. Не связан с Electronic Arts или Warner Bros. Для игры требуется оригинал на Xbox 360.
+An independent fan project with no affiliation to Electronic Arts or Warner Bros. An original Xbox 360 copy of the game is required.
