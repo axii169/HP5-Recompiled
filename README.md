@@ -2,7 +2,7 @@
 
 **Harry Potter and the Order of the Phoenix** for Windows x64. This unofficial port uses [ReXGlue](https://github.com/rexglue/rexglue-sdk) to recompile the Xbox 360 version on your PC from your own copy of the game.
 
-[**Download the launcher**](https://github.com/axii169/HP5-Recompiled/releases/latest) · [Installation](#installation) · [Updating](#updating) · [Report a bug](https://github.com/axii169/HP5-Recompiled/issues/new)
+[**Download the launcher**](https://github.com/axii169/HP5-Recompiled/releases/latest) · [Installation](#installation) · [Updating](#updating) · [Build from source](BUILD.md) · [Report a bug](https://github.com/axii169/HP5-Recompiled/issues/new)
 
 ![Hogwarts in HP5 Recompiled with DLAA enabled](hogwarts.png)
 
