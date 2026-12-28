@@ -1,0 +1,6 @@
+find_program(CMAKE_AR NAMES llvm-lib REQUIRED)
+foreach (language C CXX)
+  set(CMAKE_${language}_ARCHIVE_CREATE "<CMAKE_AR> /out:<TARGET> <OBJECTS>")
+  set(CMAKE_${language}_ARCHIVE_APPEND "<CMAKE_AR> /out:<TARGET> <TARGET> <OBJECTS>")
+  set(CMAKE_${language}_ARCHIVE_FINISH "")
+endforeach ()
