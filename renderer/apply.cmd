@@ -20,6 +20,11 @@ git -C "%SDK%" apply --reverse --check "%PATCH%" 2>nul && goto files
 git -C "%SDK%" apply --check "%PATCH%" || exit /b 1
 git -C "%SDK%" apply "%PATCH%" || exit /b 1
 :files
+set "TOAST=%~dp0quiet-toasts.patch"
+git -C "%SDK%" apply --reverse --check "%TOAST%" 2>nul && goto shaders
+git -C "%SDK%" apply --check "%TOAST%" || exit /b 1
+git -C "%SDK%" apply "%TOAST%" || exit /b 1
+:shaders
 if not exist "%SMAA%\Textures" mkdir "%SMAA%\Textures" || exit /b 1
 copy /y "%~dp0hp5_*" "%GPU%\d3d12\" >nul || exit /b 1
 for %%F in (SMAA.hlsl smaa_swap.hlsl smaa_edges.inc smaa_weights.inc smaa_blend.inc d3d12_smaa.inc) do (

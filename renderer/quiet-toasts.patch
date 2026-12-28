@@ -1,0 +1,13 @@
+diff --git a/src/ui/overlay/achievement_toast.cpp b/src/ui/overlay/achievement_toast.cpp
+--- a/src/ui/overlay/achievement_toast.cpp
++++ b/src/ui/overlay/achievement_toast.cpp
+@@ -33,3 +33,9 @@
+ void AchievementToastDialog::Push(const Achievement& achievement) {
++#if REX_PLATFORM_WIN32
++  // Keep the native event even when RecompLauncher owns the notification.
++  static const auto quiet = reinterpret_cast<bool (*)()>(
++      GetProcAddress(GetModuleHandleW(nullptr), "Hp5QuietAchievementToasts"));
++  if (quiet && quiet()) return;
++#endif
+   std::lock_guard<std::mutex> lock(mutex_);
+   queue_.push_back({achievement, std::chrono::steady_clock::now()});
