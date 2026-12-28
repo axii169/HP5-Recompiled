@@ -1,0 +1,1113 @@
+diff --git a/cmake/rexglue_link_audit.cmake b/cmake/rexglue_link_audit.cmake
+index f1b3037..6a514a4 100644
+--- a/cmake/rexglue_link_audit.cmake
++++ b/cmake/rexglue_link_audit.cmake
+@@ -190,11 +190,16 @@ function (rexglue_audit_host_service_links)
+   if (APPLE)
+     string(APPEND ui_sdl3_allowed "|-framework CoreFoundation")
+   endif ()
++  set(ui_allowed "rexui=rexbase")
++  if (WIN32)
++    # Play WAVE resources embedded by the title executable.
++    string(APPEND ui_allowed "|winmm")
++  endif ()
+   set(module_allowed
+       "rexfilesystem=rexbase|excrypt|mspack"
+       "rexapu=rexbase"
+       "rexhid=rexbase"
+-      "rexui=rexbase"
++      "${ui_allowed}"
+       "rexxbdm=rexbase|rexppc|simde"
+       "rexapu-sdl3=rexbase|SDL3::SDL3"
+       "rexhid-sdl3=rexbase|SDL3::SDL3"
+diff --git a/include/rex/xam/achievement_manager.h b/include/rex/xam/achievement_manager.h
+index bada0ad..4217373 100644
+--- a/include/rex/xam/achievement_manager.h
++++ b/include/rex/xam/achievement_manager.h
+@@ -132,6 +132,9 @@ class IAchievementManager : public NonCopyable {
+   virtual void LoadUnlockStateFrom(const std::filesystem::path& user_root, u32 title_id) = 0;
+ 
+   virtual void SaveUnlockState() const = 0;
++
++  /** Removes one unlock from the local profile without raising a notification. */
++  [[nodiscard]] virtual Result<void> ResetAchievement(u32 id) = 0;
+ };
+ 
+ }  // namespace rex::xam
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index d619981..69b49c2 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -270,12 +270,12 @@ const XenosSettings& CommandProcessor::GetXenosSettings() const {
+   return *graphics_system_;
+ }
+ 
+-void CommandProcessor::SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect) {
+-  if (swap_post_effect_desired_ == swap_post_effect) {
+-    return;
+-  }
+-  swap_post_effect_desired_ = swap_post_effect;
+-  CallInThread([this, swap_post_effect]() { swap_post_effect_actual_ = swap_post_effect; });
++CommandProcessor::SwapPostEffect CommandProcessor::GetActualSwapPostEffect() const {
++  const auto effect = GetXenosSettings().swap_post_effect.Get();
++  if (effect == "fxaa") return SwapPostEffect::kFXAA;
++  if (effect == "fxaa_extreme") return SwapPostEffect::kFXAAExtreme;
++  if (effect == "smaa") return SwapPostEffect::kSMAA;
++  return SwapPostEffect::kNone;
+ }
+ 
+ void CommandProcessor::WorkerThreadMain() {
+@@ -611,11 +611,13 @@ u32 CommandProcessor::ExecutePrimaryBuffer(u32 read_index, u32 write_index) {
+   reader.SetWriteOffset(write_index * sizeof(u32));
+   do {
+     if (!ExecutePacket(&reader)) {
+-      REXGPU_ERROR("primary ring buffer failed to execute a packet");
+-      REX_ASSERT_ALWAYS();
++      if (worker_running_) {
++        REXGPU_ERROR("primary ring buffer failed to execute a packet");
++        REX_ASSERT_ALWAYS();
++      }
+       break;
+     }
+-  } while (reader.GetReadCount());
++  } while (worker_running_ && reader.GetReadCount());
+ 
+   OnPrimaryBufferEnd();
+ 
+@@ -634,11 +636,13 @@ void CommandProcessor::ExecuteIndirectBuffer(u32 ptr, u32 count) {
+   reader.SetWriteOffset(count * sizeof(u32));
+   do {
+     if (!ExecutePacket(&reader)) {
+-      REXGPU_ERROR("indirect buffer failed to execute a packet");
+-      REX_ASSERT_ALWAYS();
++      if (worker_running_) {
++        REXGPU_ERROR("indirect buffer failed to execute a packet");
++        REX_ASSERT_ALWAYS();
++      }
+       break;
+     }
+-  } while (reader.GetReadCount());
++  } while (worker_running_ && reader.GetReadCount());
+ }
+ 
+ void CommandProcessor::ExecutePacket(u32 ptr, u32 count) {
+@@ -651,11 +655,13 @@ void CommandProcessor::ExecutePacket(u32 ptr, u32 count) {
+   reader.SetWriteOffset(count * sizeof(u32));
+   do {
+     if (!ExecutePacket(&reader)) {
+-      REXGPU_ERROR("ExecutePacket failed to execute a packet");
+-      REX_ASSERT_ALWAYS();
++      if (worker_running_) {
++        REXGPU_ERROR("ExecutePacket failed to execute a packet");
++        REX_ASSERT_ALWAYS();
++      }
+       break;
+     }
+-  } while (reader.GetReadCount());
++  } while (worker_running_ && reader.GetReadCount());
+ }
+ 
+ bool CommandProcessor::ExecutePacket(memory::RingBuffer* reader) {
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index 1e9cb03..f2bce5a 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -81,6 +81,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+     kNone,
+     kFXAA,
+     kFXAAExtreme,
++    kSMAA,
+   };
+ 
+   CommandProcessor(XenosGraphicsDriverBase* graphics_system, const TitleInfo& info,
+@@ -117,7 +118,6 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   virtual void InvalidateGPUMemory();
+ 
+   // "Desired" is for the external thread managing the post processing effect.
+-  void SetDesiredSwapPostEffect(SwapPostEffect swap_post_effect);
+   /**
+    * Issues a swap. The front buffer may be a texture written by the CPU, not a resolve destination.
+    */
+@@ -385,7 +385,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+                          IndexBuffer* index_buffer_info, bool major_mode_explicit) = 0;
+   virtual bool IssueCopy() = 0;
+ 
+-  SwapPostEffect GetActualSwapPostEffect() const { return swap_post_effect_actual_; }
++  SwapPostEffect GetActualSwapPostEffect() const;
+ 
+   ReadbackResolveMode GetReadbackResolveMode(bool legacy_readback_resolve_enabled) const;
+   bool IsReadbackMemexportEnabled() const;
+@@ -428,8 +428,6 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   Shader* active_vertex_shader_ = nullptr;
+   Shader* active_pixel_shader_ = nullptr;
+ 
+-  SwapPostEffect swap_post_effect_desired_ = SwapPostEffect::kNone;
+-  SwapPostEffect swap_post_effect_actual_ = SwapPostEffect::kNone;
+ 
+   const Setting<bool>* driver_readback_memexport_ = nullptr;
+ 
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index ae0d077..5eb5c66 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -37,11 +37,17 @@
+ #include "gpu/xenos/host/d3d12/d3d12_objects.h"
+ #include "gpu/xenos/host/renderdoc_api.h"
+ 
++#include "hp5_native.h"
+ #define REXGPU_FINE_GRAINED_DRAW_SCOPES 1
+ 
+ namespace rex::gpu::d3d12 {
+ 
+ namespace shaders {
++#include "../shaders/smaa/Textures/AreaTex.h"
++#include "../shaders/smaa/Textures/SearchTex.h"
++#include "../shaders/smaa/smaa_edges.inc"
++#include "../shaders/smaa/smaa_weights.inc"
++#include "../shaders/smaa/smaa_blend.inc"
+ #include "../shaders/bytecode/d3d12_5_1/apply_gamma_pwl_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/apply_gamma_pwl_fxaa_luma_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/apply_gamma_table_cs.h"
+@@ -1126,6 +1132,11 @@ bool D3D12CommandProcessor::SetupContext() {
+     REXGPU_FAIL(false, "Failed to initialize the texture cache");
+   }
+ 
++
++  // HP5 renders a 1280 x 736 world viewport before presentation at 16:9.
++  // Process every rasterized row, including the lower 16 rows at 1x.
++  if (render_target_cache_->GetPath() == RenderTargetCache::Path::kHostRenderTargets)
++    hp5aa::aa.init(device, 1280 * draw_resolution_scale_x, 736 * draw_resolution_scale_y);
+   pipeline_cache_ = std::make_unique<PipelineCache>(*this, *register_file_, *render_target_cache_,
+                                                     bindless_resources_used_);
+   if (!pipeline_cache_->Initialize()) {
+@@ -1340,6 +1351,10 @@ bool D3D12CommandProcessor::SetupContext() {
+     REXGPU_FAIL(false, "Failed to create the extreme quality FXAA compute pipeline");
+   }
+ 
++  if (!InitializeSmaa()) {
++    REXGPU_ERROR("Failed to initialize SMAA");
++  }
++
+   D3D12_ROOT_PARAMETER
+   resolve_downscale_root_parameters[static_cast<UINT>(ResolveDownscaleRootParameter::kCount)];
+   {
+@@ -1530,6 +1545,7 @@ void D3D12CommandProcessor::ShutdownContext() {
+   window_title_state_.store(0, std::memory_order_release);
+   AwaitAllQueueOperationsCompletion();
+   InvalidateAllVertexBufferResidency();
++  hp5aa::aa.shutdown();
+   ShutdownOcclusionQueryResources();
+ 
+   gpu::d3d12::objects::ReleaseAndNull(readback_buffer_);
+@@ -1583,6 +1599,11 @@ void D3D12CommandProcessor::ShutdownContext() {
+   fxaa_source_texture_.Reset();
+ 
+   fxaa_extreme_pipeline_.Reset();
++  for (auto& resource : smaa_lookup_) resource.Reset();
++  for (auto& resource : smaa_scratch_) resource.Reset();
++  for (auto& pipeline : smaa_pipelines_) pipeline.Reset();
++  smaa_width_ = smaa_height_ = 0;
++  smaa_root_.Reset();
+   fxaa_pipeline_.Reset();
+   fxaa_root_signature_.Reset();
+   resolve_downscale_pipeline_.Reset();
+@@ -1792,8 +1813,12 @@ void D3D12CommandProcessor::OnGammaRampPWLValueWritten() {
+   gamma_ramp_pwl_up_to_date_ = false;
+ }
+ 
++#include "../shaders/smaa/d3d12_smaa.inc"
++
+ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32 frontbuffer_width,
+                                       u32 frontbuffer_height) {
++  hp5aa::aa.swap(GetXenosSettings().swap_post_effect.Get());
++
+   REX_PROFILE_SCOPE("gpu");
+   vertex_buffers_in_sync_[0] = 0;
+   vertex_buffers_in_sync_[1] = 0;
+@@ -1891,7 +1916,9 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+         SwapPostEffect swap_post_effect = GetActualSwapPostEffect();
+         bool use_fxaa = swap_post_effect == SwapPostEffect::kFXAA ||
+                         swap_post_effect == SwapPostEffect::kFXAAExtreme;
+-        if (use_fxaa) {
++        bool use_smaa = swap_post_effect == SwapPostEffect::kSMAA &&
++                        PrepareSmaa(guest_output_width, guest_output_height);
++        if (use_fxaa || use_smaa) {
+           if (fxaa_source_texture_) {
+             D3D12_RESOURCE_DESC fxaa_source_texture_desc = fxaa_source_texture_->GetDesc();
+             if (fxaa_source_texture_desc.Width != guest_output_width ||
+@@ -1925,7 +1952,7 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+                     IID_PPV_ARGS(&fxaa_source_texture_)))) {
+               REXGPU_ERROR("Failed to create the FXAA input texture");
+               swap_post_effect = SwapPostEffect::kNone;
+-              use_fxaa = false;
++              use_fxaa = use_smaa = false;
+             }
+           }
+         }
+@@ -1935,7 +1962,8 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+             frontbuffer_format == xenos::TextureFormat::k_2_10_10_10 ||
+             frontbuffer_format == xenos::TextureFormat::k_2_10_10_10_AS_16_16_16_16;
+ 
+-        context.SetIs8bpc(!use_pwl_gamma_ramp && !use_fxaa);
++        const bool use_post_aa = use_fxaa || use_smaa;
++        context.SetIs8bpc(!use_pwl_gamma_ramp && !use_post_aa);
+ 
+         // The frame closes after this, so the ramp is written at most once per frame.
+         if (!(use_pwl_gamma_ramp ? gamma_ramp_pwl_up_to_date_
+@@ -1974,9 +2002,10 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+                               : gamma_ramp_256_entry_table_up_to_date_) = true;
+         }
+ 
+-        gpu::d3d12::objects::DescriptorCPUGPUHandlePair apply_gamma_descriptors[3];
++        gpu::d3d12::objects::DescriptorCPUGPUHandlePair apply_gamma_descriptors[11];
++        const u32 gamma_view_count = bindless_resources_used_ ? 2 : 3;
+         gpu::d3d12::objects::DescriptorCPUGPUHandlePair apply_gamma_descriptor_gamma_ramp;
+-        if (!RequestOneUseSingleViewDescriptors(bindless_resources_used_ ? 2 : 3,
++        if (!RequestOneUseSingleViewDescriptors(gamma_view_count + (use_smaa ? 8 : 0),
+                                                 apply_gamma_descriptors)) {
+           return false;
+         }
+@@ -1994,14 +2023,14 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+             static_cast<gpu::d3d12::D3D12Presenter::D3D12GuestOutputRefreshContext&>(context)
+                 .GetResourceUAVCapable();
+ 
+-        if (use_fxaa) {
++        if (use_post_aa) {
+           fxaa_source_texture_submission_ = submission_current_;
+         }
+ 
+         ID3D12Resource* apply_gamma_dest =
+-            use_fxaa ? fxaa_source_texture_.Get() : guest_output_resource;
++            use_post_aa ? fxaa_source_texture_.Get() : guest_output_resource;
+         D3D12_RESOURCE_STATES apply_gamma_dest_initial_state =
+-            use_fxaa ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
++            use_post_aa ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+                      : gpu::d3d12::D3D12Presenter::kGuestOutputInternalState;
+         static_cast<gpu::d3d12::D3D12Presenter::D3D12GuestOutputRefreshContext&>(context)
+             .GetResourceUAVCapable();
+@@ -2010,7 +2039,7 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+         // apply_gamma_dest must return to apply_gamma_dest_initial_state on every failure path.
+         D3D12_UNORDERED_ACCESS_VIEW_DESC apply_gamma_dest_uav_desc;
+         apply_gamma_dest_uav_desc.Format =
+-            use_fxaa ? kFXAASourceTextureFormat : gpu::d3d12::D3D12Presenter::kGuestOutputFormat;
++            use_post_aa ? kFXAASourceTextureFormat : gpu::d3d12::D3D12Presenter::kGuestOutputFormat;
+         apply_gamma_dest_uav_desc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+         apply_gamma_dest_uav_desc.Texture2D.MipSlice = 0;
+         apply_gamma_dest_uav_desc.Texture2D.PlaneSlice = 0;
+@@ -2041,10 +2070,10 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+             apply_gamma_descriptor_gamma_ramp.second);
+         ID3D12PipelineState* apply_gamma_pipeline;
+         if (use_pwl_gamma_ramp) {
+-          apply_gamma_pipeline = use_fxaa ? apply_gamma_pwl_fxaa_luma_pipeline_.Get()
++          apply_gamma_pipeline = use_post_aa ? apply_gamma_pwl_fxaa_luma_pipeline_.Get()
+                                           : apply_gamma_pwl_pipeline_.Get();
+         } else {
+-          apply_gamma_pipeline = use_fxaa ? apply_gamma_table_fxaa_luma_pipeline_.Get()
++          apply_gamma_pipeline = use_post_aa ? apply_gamma_table_fxaa_luma_pipeline_.Get()
+                                           : apply_gamma_table_pipeline_.Get();
+         }
+         SetExternalPipeline(apply_gamma_pipeline);
+@@ -2053,7 +2082,12 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+         u32 group_count_y = (guest_output_height + 7) / 8;
+         deferred_command_list_.D3DDispatch(group_count_x, group_count_y, 1);
+ 
+-        if (use_fxaa) {
++        if (use_smaa) {
++          PushTransitionBarrier(apply_gamma_dest, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++                                apply_gamma_dest_initial_state);
++          DispatchSmaa(apply_gamma_dest, guest_output_resource, guest_output_width,
++                       guest_output_height, apply_gamma_descriptors + gamma_view_count);
++        } else if (use_fxaa) {
+           gpu::d3d12::objects::DescriptorCPUGPUHandlePair fxaa_descriptors[2];
+           if (!RequestOneUseSingleViewDescriptors(static_cast<u32>(rex::CountOf(fxaa_descriptors)),
+                                                   fxaa_descriptors)) {
+@@ -2126,6 +2160,13 @@ void D3D12CommandProcessor::IssueSwap([[maybe_unused]] u32 frontbuffer_ptr, u32
+         // Submit all commands before returning the image, as the presenter submits its own after.
+         SubmitBarriers();
+         EndSubmission(true);
++        const auto active_aa = use_post_aa ? swap_post_effect : SwapPostEffect::kNone;
++        if (last_reported_swap_aa_ != active_aa) {
++          last_reported_swap_aa_ = active_aa;
++          const char* name = active_aa == SwapPostEffect::kSMAA ? "SMAA"
++                           : active_aa != SwapPostEffect::kNone ? "FXAA" : "Off";
++          REXGPU_INFO("Swap antialiasing: {}", name);
++        }
+         return true;
+       });
+ 
+@@ -2168,6 +2209,87 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+     return false;
+   }
+   pipeline_cache_->AnalyzeShaderUCode(*vertex_shader);
++
++  // Scope glyph, glow and edge overrides to a single draw. These registers
++  // are reused for unrelated textures without always getting rewritten.
++  constexpr u32 fetch0=std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0);
++  struct RestoreFetch {
++    D3D12CommandProcessor* owner;
++    u32 original{};
++    u32 sampler{}, address{};
++    ~RestoreFetch(){
++      if(original) owner->WriteRegister(fetch0+1,original);
++      if(address) owner->WriteRegister(fetch0,address);
++      if(sampler) owner->WriteRegister(fetch0+3,sampler);
++    }
++  } restore{this};
++  if (auto first=hp5aa::glyphPage.load(std::memory_order_acquire)) {
++    auto fetch=regs.GetTextureFetch(0);
++    if (fetch.type==xenos::FetchConstantType::kTexture && fetch.size_2d.width==31 &&
++        fetch.size_2d.height==31 && fetch.tiled && unsigned(fetch.format)==6 && fetch.base_address) {
++      auto slot=hp5aa::glyphSlot(GetPhysicalForRead(physical_memory_,fetch.base_address<<12,4096));
++      if (slot<((first>>31) ? 11u : std::size(hp5aa::glyphHashes))) {
++        restore.original=fetch.dword_1;
++        fetch.base_address=(first&0x1ffffu)+slot;
++        WriteRegister(fetch0+1,fetch.dword_1);
++      }
++    }
++  }
++  // HP5 uses reversed-Z for the world. The full-screen post pass follows
++  // its geometry draws. Do not select the same shader in movies or 2D menus.
++  auto& aa=hp5aa::aa;
++  aa.jitter=false;
++  aa.camera.drawVP={};
++  // The map draws the paper and icon cutouts in the same target as the
++  // world. Suppress jitter and all world passes before the first sheet.
++  if(!aa.used && aa.draws<12 &&
++     vertex_shader->GetUcodeDataHash()==0xb8ae129572affbe2ULL &&
++     GetActivePixelShader() && GetActivePixelShader()->GetUcodeDataHash()==0x55ee74a31e47d1adULL &&
++     regs[std::to_underlying(xenos::Register::RB_SURFACE_INFO)]==0x14000500 &&
++     regs[std::to_underlying(xenos::Register::RB_DEPTHCONTROL)]==0x700766)
++    aa.parchment=true;
++  if(aa.active() && !aa.used && regs[std::to_underlying(xenos::Register::RB_SURFACE_INFO)]==0x14000500){
++    auto ctrl=regs[std::to_underlying(xenos::Register::RB_DEPTHCONTROL)];
++    if(ctrl==0x700766) ++aa.draws;
++    aa.jitter=aa.mode && aa.last==aa.mode && aa.draws && (ctrl==0x700766||ctrl==0x700762||ctrl==0x700722);
++    if(ctrl==0x700770 && vertex_shader->GetUcodeDataHash()==0x1ceb8700f797b8beULL && aa.draws>30){
++      D3D12_RESOURCE_STATES zs{},cs{};
++      aa.z=render_target_cache_->SceneTarget(0,zs);
++      aa.scene=render_target_cache_->SceneTarget(1,cs);
++      auto c=aa.scene?aa.scene->GetDesc():D3D12_RESOURCE_DESC{};
++      auto z=aa.z?aa.z->GetDesc():D3D12_RESOURCE_DESC{};
++      if(c.Width==aa.w && z.Width==aa.w && c.Height>=aa.h && z.Height>=aa.h &&
++         c.SampleDesc.Count==1 && z.SampleDesc.Count==1 && c.Format==DXGI_FORMAT_R8G8B8A8_UNORM &&
++         z.Format==DXGI_FORMAT_R32G8X24_TYPELESS && zs==D3D12_RESOURCE_STATE_DEPTH_WRITE && cs==D3D12_RESOURCE_STATE_RENDER_TARGET){
++
++         // Primary buffers can end between the last opaque draw and this
++         // marker. The scene targets survive the split, but the next draw
++         // would replace them before the post pass gets another chance.
++         if (!submission_open_ && !BeginSubmission(true)) return false;
++         if(aa.mode) aa.skin.prepare(aa.camera,*constant_buffer_pool_,frame_current_,aa.w,aa.h,aa.x,aa.y);
++         if(aa.mode && aa.skin.ready) shared_memory_->UseForReading();
++         aa.pending=true;
++         if(!EndSubmission(false)){aa.pending=false;return false;}
++         aa.draws=0;
++      }
++    }
++  }
++  // Late additive lights (including glowing windows) still test the scene
++  // depth after the temporal resolve. Use the same sample offset as the
++  // depth pass or the light can disappear on alternating jitter phases.
++  // Leave fullscreen composites and HUD quads at their original positions.
++  if (aa.mode && aa.used && aa.last == aa.mode &&
++      regs[std::to_underlying(xenos::Register::RB_SURFACE_INFO)] == 0x14000500 &&
++      regs[std::to_underlying(xenos::Register::RB_DEPTHCONTROL)] == 0x700762 &&
++      ((vertex_shader->GetUcodeDataHash() == 0x1ceb8700f797b8beULL &&
++        (regs[xenos::reg::RB_BLENDCONTROL::kRTRegisterIndices[0]] & 0x1fff1fff) == 0x10001) ||
++       // The grand staircase glass reuses the depth geometry from vf1
++       // with a second stream for its glow. Match its projection as well.
++       (vertex_shader->GetUcodeDataHash() == 0xe2f0816c1516151fULL &&
++        GetActivePixelShader() &&
++        GetActivePixelShader()->GetUcodeDataHash() == 0xfc92617828aa4f2cULL))) {
++    aa.jitter = true;
++  }
+   bool memexport_used_vertex = vertex_shader->GetMemExportEMWritten() != 0;
+ 
+   bool primitive_polygonal = draw_state::IsPrimitivePolygonal(regs);
+@@ -2194,6 +2316,49 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+       return true;
+     }
+   }
++  aa.drawFilter=0;
++  constexpr u32 worldSize=1279u | (735u<<13);
++  constexpr u32 glowSize=255u | (255u<<13);
++  // Some shots leave the final fullscreen filter in repeat mode.
++  // Clamp at the edge so the opposite side cannot bleed through.
++  if(pixel_shader && pixel_shader->GetUcodeDataHash()==0x42f024f0f6f7f3fdULL &&
++     vertex_shader->GetUcodeDataHash()==0x1f8bd864405d7f2cULL){
++    auto tex=regs.GetTextureFetch(0);
++    if(tex.dword_2==worldSize && (tex.clamp_x==xenos::ClampMode::kRepeat ||
++                                tex.clamp_y==xenos::ClampMode::kRepeat)){
++      restore.address=tex.dword_0;
++      tex.clamp_x=tex.clamp_y=xenos::ClampMode::kClampToEdge;
++      WriteRegister(fetch0,tex.dword_0);
++    }
++  }
++  // The shader is shared with the HUD. Identify the individual passes by
++  // render target, vertex shader, depth state, blending and input dimensions.
++  if(pixel_shader && pixel_shader->GetUcodeDataHash()==0xfc92617828aa4f2cULL){
++    const auto vs=vertex_shader->GetUcodeDataHash();
++    const auto surface=regs[std::to_underlying(xenos::Register::RB_SURFACE_INFO)];
++    const auto depth=regs[std::to_underlying(xenos::Register::RB_DEPTHCONTROL)];
++    const auto blend=regs[xenos::reg::RB_BLENDCONTROL::kRTRegisterIndices[0]]&0x1fff1fff;
++    auto tex=regs.GetTextureFetch(0);
++    if(surface==0x4000140 && depth==0x700770 && tex.dword_2==worldSize &&
++       ((vs==0x8c1dab0f64cf967aULL && blend==0x10001) ||
++        (vs==0x1ceb8700f797b8beULL && (blend==0x7060121 || blend==0x7060706)))){
++      aa.sawGlow=true;
++      aa.drawFilter=DXBCShaderTranslator::kSysFlagHp5Glow;
++      if(tex.min_filter==xenos::TextureFilter::kPoint){
++        restore.sampler=tex.dword_3;
++        tex.min_filter=tex.mag_filter=xenos::TextureFilter::kLinear;
++        WriteRegister(fetch0+3,tex.dword_3);
++      }
++    } else if(aa.sawGlow && surface==0x4000140 && depth==0x700770 && blend==0x10001 &&
++              vs==0x1ceb8700f797b8beULL && tex.dword_2==glowSize &&
++              regs[std::to_underlying(xenos::Register::RB_COLOR_INFO)]==0x650){
++      // Original 256x256 glow scratch target, prior to additive blending.
++      aa.drawFilter=DXBCShaderTranslator::kSysFlagHp5GlowScratch;
++    } else if(surface==0x14000500 && depth==0x700762 && blend==0x7060706 &&
++              vs==0x8c1dab0f64cf967aULL && tex.dword_2==0x3fe0ff && tex.dword_3==0xa80d10){
++      aa.drawFilter=DXBCShaderTranslator::kSysFlagHp5Subtitle;
++    }
++  }
+   bool memexport_used_pixel = pixel_shader && (pixel_shader->GetMemExportEMWritten() != 0);
+   if (is_rasterization_done &&
+       !draw_state::IsRasterizationDone(regs, primitive_polygonal, memexport_used_pixel)) {
+@@ -2323,6 +2488,21 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+     viewport_cache_valid_ = true;
+   }
+ 
++
++  if (aa.active() && !aa.used && !ps_writes_depth && aa.draws &&
++      regs[std::to_underlying(xenos::Register::RB_SURFACE_INFO)] == 0x14000500) {
++    auto state = regs[std::to_underlying(xenos::Register::RB_DEPTHCONTROL)];
++    if (state == 0x700766 || state == 0x700762 || state == 0x700722)
++      aa.camera.observe(&regs[std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X)],
++                        viewport_info, aa.w, aa.h);
++  }
++  // Keep raster coverage fixed. A fractional viewport origin clips the last
++  // scanline on some jitter phases. Shift the clip-space projection instead,
++  // after recording the unjittered camera and outside the viewport cache.
++  if (aa.jitter && viewport_info.xy_extent[0] && viewport_info.xy_extent[1]) {
++    viewport_info.ndc_offset[0] += 2.f * aa.x / viewport_info.xy_extent[0];
++    viewport_info.ndc_offset[1] -= 2.f * aa.y / viewport_info.xy_extent[1];
++  }
+   draw_state::Scissor scissor;
+   draw_state::GetScissor(regs, scissor);
+   scissor.offset[0] *= draw_resolution_scale_x;
+@@ -2526,6 +2706,32 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+         REX_UNHANDLED_CASE(primitive_processing_result.index_buffer_type);
+         return false;
+     }
++
++    if(aa.jitter && !memexport_used && index_buffer_info &&
++       primitive_topology==D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP &&
++       index_buffer_view.Format==DXGI_FORMAT_R16_UINT && !system_constants_.vertex_index_offset &&
++       primitive_processing_result.index_buffer_type==PrimitiveProcessor::ProcessedIndexBufferType::kGuestDMA){
++      const auto hash=vertex_shader->GetUcodeDataHash();
++      const bool breeze=(regs[std::to_underlying(xenos::Register::SHADER_CONSTANT_BOOL_000_031)]&8)!=0;
++      const auto wind=breeze?hp5aa::SkinMotion::windStride(hash):0u;
++      const auto stride=wind?wind:hp5aa::SkinMotion::strideFor(hash);
++      const auto vf1=regs.GetVertexFetch(94);
++      const auto posOffset=(vf1.address<<2)&0x1fffffffu;
++      const auto vf=regs.GetVertexFetch(95);
++      const auto endian=primitive_processing_result.host_shader_index_endian;
++      if(stride && vf.endian==xenos::Endian::k8in32 &&
++         (endian==xenos::Endian::k8in16 || endian==xenos::Endian::kNone)){
++        const u32 offset=(vf.address<<2)&0x1fffffffu;
++        if((unsigned(vf.size)<<2)<=0x20000000u-offset &&
++           (wind!=20 || (vf1.endian==xenos::Endian::k8in32 &&
++             (unsigned(vf1.size)<<2)<=0x20000000u-posOffset && unsigned(vf1.size)/8>=unsigned(vf.size)/5)))
++          aa.skin.capture(index_buffer_view,shared_memory_->GetGPUAddress()+offset,
++            primitive_processing_result.host_draw_vertex_count,stride,unsigned(vf.size)<<2,
++            endian==xenos::Endian::k8in16,aa.camera.drawVP,
++            &regs[std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X)],physical_memory_,primitive_processing_result.guest_index_base,offset,
++            wind?(wind==20?3u:2u):0u,wind==20?shared_memory_->GetGPUAddress()+posOffset:0);
++      }
++    }
+     deferred_command_list_.D3DIASetIndexBuffer(&index_buffer_view);
+     if (memexport_used) {
+       shared_memory_->UseForWriting();
+@@ -3247,6 +3453,7 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+     command_allocator->Reset();
+     command_list_->Reset(command_allocator, nullptr);
+     deferred_command_list_.Execute(command_list_, command_list_1_);
++    if(hp5aa::aa.pending) hp5aa::aa.run(command_list_,provider);
+     command_list_->Close();
+     ID3D12CommandList* execute_command_lists[] = {command_list_};
+     direct_queue->ExecuteCommandLists(1, execute_command_lists);
+@@ -3304,6 +3511,9 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+ 
+       primitive_processor_->ClearCache();
+ 
++      hp5aa::aa.boundScene.Reset();
++      hp5aa::aa.boundZ.Reset();
++      hp5aa::aa.last=0;
+       render_target_cache_->ClearCache();
+ 
+       shared_memory_->ClearCache();
+@@ -3470,7 +3680,7 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
+ 
+   bool dirty = false;
+ 
+-  u32 flags = 0;
++  u32 flags = hp5aa::aa.drawFilter;
+   // A resource cannot be in UAV and read only states at once, so memexport requires a UAV.
+   if (shared_memory_is_uav) {
+     flags |= DXBCShaderTranslator::kSysFlagSharedMemoryIsUAV;
+diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
+index b3fff87..01d7ea0 100644
+--- a/src/gpu/xenos/d3d12/command_processor.h
++++ b/src/gpu/xenos/d3d12/command_processor.h
+@@ -558,6 +558,18 @@ class D3D12CommandProcessor : public CommandProcessor {
+   Microsoft::WRL::ComPtr<ID3D12PipelineState> apply_gamma_pwl_pipeline_;
+   Microsoft::WRL::ComPtr<ID3D12PipelineState> apply_gamma_pwl_fxaa_luma_pipeline_;
+ 
++  bool InitializeSmaa();
++  bool PrepareSmaa(u32 width, u32 height);
++  void DispatchSmaa(ID3D12Resource* source, ID3D12Resource* dest, u32 width, u32 height,
++                    const gpu::d3d12::objects::DescriptorCPUGPUHandlePair* views);
++  Microsoft::WRL::ComPtr<ID3D12RootSignature> smaa_root_;
++  Microsoft::WRL::ComPtr<ID3D12PipelineState> smaa_pipelines_[3];
++  Microsoft::WRL::ComPtr<ID3D12Resource> smaa_lookup_[2];
++  Microsoft::WRL::ComPtr<ID3D12Resource> smaa_scratch_[2];
++  SwapPostEffect last_reported_swap_aa_ = SwapPostEffect::kNone;
++  u32 smaa_width_ = 0;
++  u32 smaa_height_ = 0;
++
+   struct FXAAConstants {
+     u32 size[2];
+     f32 size_inv[2];
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
+index f4f0bc7..21e6000 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.h
++++ b/src/gpu/xenos/d3d12/render_target_cache.h
+@@ -58,6 +58,13 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+   void CompletedSubmissionUpdated();
+   void BeginSubmission();
+ 
++
++  ID3D12Resource* SceneTarget(unsigned index, D3D12_RESOURCE_STATES& state) const {
++    auto* rt=static_cast<D3D12RenderTarget*>(GetLastUpdateAccumulatedRenderTargets()[index]);
++    if (!rt) return nullptr;
++    state=rt->State();
++    return rt->GetResource();
++  }
+   Path GetPath() const override { return path_; }
+ 
+   bool Update(bool is_rasterization_done, xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
+@@ -211,6 +218,7 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+           descriptor_srv_stencil_(std::move(descriptor_srv_stencil)),
+           resource_state_(resource_state) {}
+ 
++    D3D12_RESOURCE_STATES State() const { return resource_state_; }
+     ID3D12Resource* GetResource() const { return resource_.Get(); }
+     const gpu::d3d12::D3D12CPUDescriptorPool::Descriptor& GetDescriptorDraw() const {
+       return descriptor_draw_;
+diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
+index c0da0cc..dd0d303 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.cpp
++++ b/src/gpu/xenos/d3d12/texture_cache.cpp
+@@ -606,6 +606,7 @@ bool D3D12TextureCache::Initialize() {
+ 
+ void D3D12TextureCache::ClearCache() {
+   TextureCache::ClearCache();
++  active_texture_heap_.reset();
+ 
+   srv_descriptor_cache_free_.clear();
+   srv_descriptor_cache_free_count_ = 0;
+@@ -1330,13 +1331,16 @@ ID3D12Resource* D3D12TextureCache::RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW
+ D3D12TextureCache::D3D12Texture::D3D12Texture(D3D12TextureCache& texture_cache,
+                                               const TextureKey& key, ID3D12Resource* resource,
+                                               D3D12_RESOURCE_STATES resource_state,
+-                                              bool track_usage)
++                                              bool track_usage, u64 allocation_size)
+     : Texture(texture_cache, key, track_usage),
+       resource_(resource),
+       resource_state_(resource_state) {
+-  ID3D12Device* device = texture_cache.command_processor_.GetD3D12Provider().GetDevice();
+-  D3D12_RESOURCE_DESC resource_desc = resource_->GetDesc();
+-  SetHostMemoryUsage(device->GetResourceAllocationInfo(0, 1, &resource_desc).SizeInBytes);
++  if (allocation_size == 0) {
++    ID3D12Device* device = texture_cache.command_processor_.GetD3D12Provider().GetDevice();
++    D3D12_RESOURCE_DESC resource_desc = resource_->GetDesc();
++    allocation_size = device->GetResourceAllocationInfo(0, 1, &resource_desc).SizeInBytes;
++  }
++  SetHostMemoryUsage(allocation_size);
+ }
+ 
+ D3D12TextureCache::D3D12Texture::~D3D12Texture() {
+@@ -1462,6 +1466,46 @@ std::unique_ptr<TextureCache::Texture> D3D12TextureCache::CreateTexture(TextureK
+   ID3D12Device* device = provider.GetDevice();
+   D3D12_RESOURCE_STATES resource_state = D3D12_RESOURCE_STATE_COPY_DEST;
+   Microsoft::WRL::ComPtr<ID3D12Resource> resource;
++  // Pack small sampled textures into bounded heaps to amortize driver allocations.
++  // Ranges never overlap. Each texture keeps its heap alive until its last GPU use completes.
++  constexpr u64 kHeapSize = 32 * 1024 * 1024;
++  constexpr u64 kMaxPlacedTextureSize = 2 * 1024 * 1024;
++  const auto allocation = device->GetResourceAllocationInfo(0, 1, &desc);
++  if (allocation.SizeInBytes > 0 && allocation.SizeInBytes <= kMaxPlacedTextureSize &&
++      allocation.Alignment == D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT) {
++    if (active_texture_heap_ &&
++        active_texture_heap_->used_bytes + allocation.SizeInBytes > kHeapSize) {
++      active_texture_heap_.reset();
++    }
++    if (!active_texture_heap_) {
++      for (auto& slot : texture_heaps_) {
++        if (!slot.expired()) {
++          continue;
++        }
++        const D3D12_HEAP_DESC heap_desc{
++            kHeapSize, gpu::d3d12::objects::kHeapPropertiesDefault,
++            D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT,
++            D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | provider.GetHeapFlagCreateNotZeroed()};
++        auto page = std::make_shared<TextureHeapPage>();
++        if (SUCCEEDED(device->CreateHeap(&heap_desc, IID_PPV_ARGS(&page->heap)))) {
++          slot = page;
++          active_texture_heap_ = std::move(page);
++        }
++        break;
++      }
++    }
++    if (active_texture_heap_ &&
++        SUCCEEDED(device->CreatePlacedResource(active_texture_heap_->heap.Get(),
++                                               active_texture_heap_->used_bytes, &desc,
++                                               resource_state, nullptr, IID_PPV_ARGS(&resource)))) {
++      active_texture_heap_->used_bytes += allocation.SizeInBytes;
++      auto texture = std::make_unique<D3D12Texture>(*this, key, resource.Get(), resource_state,
++                                                   true, allocation.SizeInBytes);
++      texture->SetHeapPage(active_texture_heap_);
++      return texture;
++    }
++  }
++
+   if (FAILED(device->CreateCommittedResource(&gpu::d3d12::objects::kHeapPropertiesDefault,
+                                              provider.GetHeapFlagCreateNotZeroed(), &desc,
+                                              resource_state, nullptr, IID_PPV_ARGS(&resource)))) {
+@@ -1489,6 +1533,9 @@ bool D3D12TextureCache::LoadHostTextureDataFromResidentMemory(Texture& texture,
+   if (pipeline == nullptr) {
+     return false;
+   }
++  if (d3d12_texture.NeedsHeapActivation()) {
++    command_processor_.PushAliasingBarrier(nullptr, d3d12_texture.GetResource());
++  }
+   const LoadShaderInfo& load_shader_info = GetLoadShaderInfo(load_shader);
+ 
+   const xenos::GuestTextureLayout& guest_layout = d3d12_texture.GetGuestLayout();
+diff --git a/src/gpu/xenos/d3d12/texture_cache.h b/src/gpu/xenos/d3d12/texture_cache.h
+index cb35482..192ac38 100644
+--- a/src/gpu/xenos/d3d12/texture_cache.h
++++ b/src/gpu/xenos/d3d12/texture_cache.h
+@@ -258,6 +258,11 @@ class D3D12TextureCache final : public TextureCache {
+     u32 swizzle;
+   };
+ 
++  struct TextureHeapPage {
++    Microsoft::WRL::ComPtr<ID3D12Heap> heap;
++    u64 used_bytes = 0;
++  };
++
+   class D3D12Texture final : public Texture {
+    public:
+     union SRVDescriptorKey {
+@@ -279,9 +284,14 @@ class D3D12TextureCache final : public TextureCache {
+ 
+     explicit D3D12Texture(D3D12TextureCache& texture_cache, const TextureKey& key,
+                           ID3D12Resource* resource, D3D12_RESOURCE_STATES resource_state,
+-                          bool track_usage = true);
++                          bool track_usage = true, u64 allocation_size = 0);
+     ~D3D12Texture();
+ 
++    void SetHeapPage(std::shared_ptr<TextureHeapPage> page) { heap_page_ = std::move(page); }
++    bool NeedsHeapActivation() {
++      return heap_page_ && !std::exchange(heap_activated_, true);
++    }
++
+     ID3D12Resource* GetResource() const { return resource_.Get(); }
+ 
+     D3D12_RESOURCE_STATES SetResourceState(D3D12_RESOURCE_STATES new_state) {
+@@ -300,6 +310,8 @@ class D3D12TextureCache final : public TextureCache {
+     }
+ 
+    private:
++    std::shared_ptr<TextureHeapPage> heap_page_;
++    bool heap_activated_ = false;
+     Microsoft::WRL::ComPtr<ID3D12Resource> resource_;
+     D3D12_RESOURCE_STATES resource_state_;
+     std::unique_ptr<D3D12Texture> texture_3d_as_2d_;
+@@ -451,6 +463,8 @@ class D3D12TextureCache final : public TextureCache {
+   static const HostFormat kHostFormats[64];
+ 
+   D3D12CommandProcessor& command_processor_;
++  std::shared_ptr<TextureHeapPage> active_texture_heap_;
++  std::array<std::weak_ptr<TextureHeapPage>, 4> texture_heaps_;
+   bool bindless_resources_used_;
+ 
+   Microsoft::WRL::ComPtr<ID3D12RootSignature> load_root_signature_;
+diff --git a/src/gpu/xenos/pipeline/shader/dxbc_translator.h b/src/gpu/xenos/pipeline/shader/dxbc_translator.h
+index 42eadba..6d9042b 100644
+--- a/src/gpu/xenos/pipeline/shader/dxbc_translator.h
++++ b/src/gpu/xenos/pipeline/shader/dxbc_translator.h
+@@ -175,8 +175,15 @@ class DXBCShaderTranslator : public ShaderTranslator {
+      */
+     kSysFlagROVDepthStencilEarlyWriteShift,
+ 
++    kSysFlagHp5SubtitleShift,
++    kSysFlagHp5GlowShift,
++    kSysFlagHp5GlowScratchShift,
+     kSysFlagCount,
+ 
++    kSysFlagHp5Subtitle = 1u << kSysFlagHp5SubtitleShift,
++    kSysFlagHp5Glow = 1u << kSysFlagHp5GlowShift,
++    kSysFlagHp5GlowScratch = 1u << kSysFlagHp5GlowScratchShift,
++
+     kSysFlagSharedMemoryIsUAV = 1u << kSysFlagSharedMemoryIsUAVShift,
+     kSysFlagXYDividedByW = 1u << kSysFlagXYDividedByWShift,
+     kSysFlagZDividedByW = 1u << kSysFlagZDividedByWShift,
+diff --git a/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp b/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp
+index 27e47fc..978652d 100644
+--- a/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp
++++ b/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp
+@@ -1501,6 +1501,46 @@ void DXBCShaderTranslator::ProcessTextureFetchInstruction(
+               a_.OpSampleL(dxbc::Dest::R(layer_value_temp, used_result_nonzero_components),
+                            dxbc::Src::R(coord_and_sampler_temp), 3, srv_unsigned, sampler, lod_src);
+             }
++            if (IsPixelShader() && GetCurrentShader().GetUcodeDataHash() == 0xfc92617828aa4f2cULL) {
++              const u32 test = PushSystemTemp();
++              const auto enabled = [&](u32 bit) {
++                a_.OpAnd(dxbc::Dest::R(test, 1), LoadFlagsSystemConstant(), dxbc::Src::LU(bit));
++                a_.OpIf(true, dxbc::Src::R(test, dxbc::Src::kXXXX));
++              };
++              const auto value = dxbc::Src::R(layer_value_temp);
++              const auto dest = dxbc::Dest::R(layer_value_temp, used_result_nonzero_components);
++              // Normalized tent kernels on the two small glow targets.
++              // Overlapping footprints keep subpixel highlights from switching
++              // abruptly between texels. The scene and HUD never use this path.
++              const auto tent = [&](u32 bit, int rx, int ry, float du, float dv) {
++                enabled(bit);
++                const u32 uv = PushSystemTemp();
++                const u32 tap = PushSystemTemp();
++                const float center = float(rx * ry);
++                a_.OpMul(dest, value, dxbc::Src::LF(center));
++                for (int y = 1 - ry; y < ry; ++y) {
++                  for (int x = 1 - rx; x < rx; ++x) {
++                    if (!x && !y) continue;
++                    a_.OpAdd(dxbc::Dest::R(uv, 0b0111), dxbc::Src::R(coord_and_sampler_temp),
++                             dxbc::Src::LF(float(x) * du, float(y) * dv, 0.f, 0.f));
++                    a_.OpSampleL(dxbc::Dest::R(tap, used_result_nonzero_components),
++                                 dxbc::Src::R(uv), 3, srv_unsigned, sampler, dxbc::Src::LF(0.f));
++                    const float weight = float((rx - std::abs(x)) * (ry - std::abs(y)));
++                    a_.OpMAd(dest, dxbc::Src::R(tap), dxbc::Src::LF(weight), value);
++                  }
++                }
++                a_.OpMul(dest, value, dxbc::Src::LF(1.f / (center * center)));
++                PopSystemTemp(2);
++                a_.OpEndIf();
++              };
++              tent(kSysFlagHp5Glow, 3, 2, 1.5f / 1280.f, 1.5f / 736.f);
++              tent(kSysFlagHp5GlowScratch, 2, 2, 1.25f / 256.f, 1.25f / 256.f);
++              enabled(kSysFlagHp5Subtitle);
++              // Steepen the coverage ramp around half opacity, keeping soft edges.
++              a_.OpMAd(dest, value, dxbc::Src::LF(1.45f), dxbc::Src::LF(-.225f), true);
++              a_.OpEndIf();
++              PopSystemTemp();
++            }
+           }
+           a_.OpEndIf();
+           a_.OpIf(true, is_any_signed_src);
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index 0a70a47..b9c2a9c 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -36,21 +36,6 @@
+ #include "gpu/xenos/host/immediate_drawer.h"
+ #include "gpu/xenos/host/presenter.h"
+ 
+-namespace {
+-
+-rex::gpu::CommandProcessor::SwapPostEffect ParseSwapPostEffect(const std::string& effect_name) {
+-  std::string lowered = rex::string::utf8_lower_ascii(effect_name);
+-  std::ranges::replace(lowered, '-', '_');
+-  if (lowered == "fxaa") {
+-    return rex::gpu::CommandProcessor::SwapPostEffect::kFXAA;
+-  }
+-  if (lowered == "fxaa_extreme" || lowered == "extreme") {
+-    return rex::gpu::CommandProcessor::SwapPostEffect::kFXAAExtreme;
+-  }
+-  return rex::gpu::CommandProcessor::SwapPostEffect::kNone;
+-}
+-}  // namespace
+-
+ namespace rex::gpu {
+ 
+ XenosGraphicsDriverBase::XenosGraphicsDriverBase() : vsync_worker_running_(false) {}
+@@ -151,7 +136,6 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
+     REXGPU_ERROR("Unable to initialize command processor");
+     return Err(ErrorCategory::kRuntime, "Unable to initialize command processor");
+   }
+-  command_processor_->SetDesiredSwapPostEffect(ParseSwapPostEffect(swap_post_effect.Get()));
+ 
+   vsync_worker_running_ = true;
+   auto thread = guest_interrupts_->StartHostThread("GPU VSync", [this](const std::stop_token&) {
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index a07bc2c..36fd1b9 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -41,7 +41,7 @@ class XenosSettings : public SettingOwner {
+   REX_SETTING(bool, allow_invalid_fetch_constants, false, "Allow invalid fetch constants");
+   REX_SETTING(std::string, dump_shaders, "", "Path to dump shaders to");
+   REX_SETTING(std::string, swap_post_effect, "none", "Swap post effect",
+-              Allowed("none", "fxaa", "fxaa_extreme"), kRequiresRestart);
++              Allowed("none", "fxaa", "fxaa_extreme", "smaa", "fsr_native", "dlaa"));
+   REX_SETTING(bool, store_shaders, true,
+               "Keep compiled shaders on disk and load them on later runs to avoid stutter");
+   REX_SETTING(bool, mrt_edram_used_range_clamp_to_min, true,
+diff --git a/src/ui/CMakeLists.txt b/src/ui/CMakeLists.txt
+index 5185079..bcd2a7d 100644
+--- a/src/ui/CMakeLists.txt
++++ b/src/ui/CMakeLists.txt
+@@ -42,6 +42,9 @@ foreach (ui_target rexui-objects rexui)
+   target_include_directories(${ui_target} SYSTEM PRIVATE ${REXGLUE_ROOT}/thirdparty/stb)
+   target_link_libraries(${ui_target} PUBLIC rexbase)
+ endforeach ()
++if (WIN32)
++  target_link_libraries(rexui PRIVATE winmm)
++endif ()
+ rex_target_pch(rexui-objects)
+ rexglue_add_version_resource(rexui DESCRIPTION "ReXGlue UI")
+ 
+diff --git a/src/ui/overlay/achievement_toast.cpp b/src/ui/overlay/achievement_toast.cpp
+index f2923be..c138ac6 100644
+--- a/src/ui/overlay/achievement_toast.cpp
++++ b/src/ui/overlay/achievement_toast.cpp
+@@ -2,10 +2,28 @@
+ #include <imgui.h>
+ 
+ #include <algorithm>
++#include <cfloat>
++#include <format>
+ 
+-#include <rex/ui/style.h>
++#if REX_PLATFORM_WIN32
++#include <windows.h>
++#include <mmsystem.h>
++#endif
+ 
+ namespace rex::ui {
++namespace {
++
++void PlayAchievementSound() {
++#if REX_PLATFORM_WIN32
++  const HMODULE executable = GetModuleHandleW(nullptr);
++  constexpr wchar_t kSound[] = L"REX_ACHIEVEMENT_SOUND";
++  if (executable && FindResourceW(executable, kSound, L"WAVE")) {
++    PlaySoundW(kSound, executable, SND_RESOURCE | SND_ASYNC | SND_NODEFAULT);
++  }
++#endif
++}
++
++}  // namespace
+ 
+ AchievementToastDialog::AchievementToastDialog(const ModuleOverlayContext& context)
+     : AchievementNotificationDialog(context), icon_cache_(context.achievements) {}
+@@ -27,12 +45,14 @@ bool AchievementToastDialog::Draw(ImGuiIO& io) {
+ 
+   PendingToast toast;
+   f32 age = 0.0f;
++  bool started = false;
+   {
+     std::lock_guard<std::mutex> lock(mutex_);
+     while (!queue_.empty()) {
+       auto& visible_since = queue_.front().visible_since;
+       if (!visible_since) {
+         visible_since = now;
++        started = true;
+       }
+       age = std::chrono::duration<f32>(now - *visible_since).count();
+       if (age >= kDisplaySeconds) {
+@@ -47,6 +67,10 @@ bool AchievementToastDialog::Draw(ImGuiIO& io) {
+     toast = queue_.front();
+   }
+ 
++  if (started) {
++    PlayAchievementSound();
++  }
++
+   f32 alpha = 1.0f;
+   if (age < 0.3f)
+     alpha = age / 0.3f;
+@@ -54,43 +78,70 @@ bool AchievementToastDialog::Draw(ImGuiIO& io) {
+     alpha = (kDisplaySeconds - age) / 0.5f;
+   alpha = std::max(0.0f, std::min(1.0f, alpha));
+ 
+-  const Style& style = ui_.GetStyle();
+-  const Metrics& metrics = style.metrics;
+-  const ToastStyle& s = style.toast;
+-  const f32 pad = metrics.toast_padding;
+-  const f32 w = metrics.toast_width;
+-  ImGui::SetNextWindowPos(
+-      ImVec2(io.DisplaySize.x - w - pad, io.DisplaySize.y - metrics.toast_stack_height - pad),
+-      ImGuiCond_Always);
+-  ImGui::SetNextWindowSize(ImVec2(w, metrics.toast_height), ImGuiCond_Always);
+-  ImGui::SetNextWindowBgAlpha(metrics.window_alpha.toast * alpha);
+-
+-  ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav |
+-                           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+-                           ImGuiWindowFlags_NoInputs;
+-  auto faded = [alpha](Color c) { return ToImVec4(c.WithAlpha(c.a * alpha)); };
+-
+-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, metrics.toast_rounding);
+-  ImGui::PushStyleColor(ImGuiCol_Text, faded(s.text));
++  constexpr char kHeading[] = "Achievement Unlocked";
++  const auto score = std::format("{}G", toast.achievement.gamerscore);
++  const float scale = std::clamp(io.DisplaySize.y / 900.0f, 0.8f, 1.6f);
++  const float margin = 20.0f * scale;
++  const float padding = 12.0f * scale;
++  const float icon_size = 49.0f * scale;
++  const float gap = 12.0f * scale;
++  const float name_size = 17.0f * scale;
++  const float small_size = 13.0f * scale;
++  const float line_gap = 3.0f * scale;
++  const float width = std::min(382.0f * scale, io.DisplaySize.x - 2 * margin);
++  if (width < 180.0f * scale || io.DisplaySize.y < 110.0f * scale) {
++    return true;
++  }
++
++  ImTextureData* icon = icon_cache_.GetIcon(toast.achievement);
++  ImFont* font = ImGui::GetFont();
++  const float score_width = font->CalcTextSizeA(small_size, FLT_MAX, 0, score.c_str()).x;
++  const float text_left = padding + (icon ? icon_size + gap : 0.0f);
++  const float badge_width = score_width + 16.0f * scale;
++  const float text_width = width - text_left - padding - badge_width - gap;
++  const char* name = toast.achievement.label.c_str();
++  const float name_height = font->CalcTextSizeA(name_size, FLT_MAX, text_width, name).y;
++  const float text_height = small_size + line_gap + name_height;
++  const float height = std::max(icon ? icon_size : 0.0f, text_height) + 2 * padding;
++  const auto color = [alpha](float r, float g, float b, float opacity = 1.0f) {
++    return ImGui::ColorConvertFloat4ToU32({r, g, b, opacity * alpha});
++  };
++
++  ImGui::SetNextWindowPos({io.DisplaySize.x - width - margin,
++                           io.DisplaySize.y - height - margin}, ImGuiCond_Always);
++  ImGui::SetNextWindowSize({width, height}, ImGuiCond_Always);
++  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 9.0f * scale);
++  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
++  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
++  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.075f, 0.068f, 0.059f, 0.96f * alpha));
++  constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav |
++                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
++                         ImGuiWindowFlags_NoInputs;
+   if (ImGui::Begin("##ach_toast", nullptr, flags)) {
+-    ImTextureData* icon = icon_cache_.GetIcon(toast.achievement);
++    const ImVec2 pos = ImGui::GetWindowPos();
++    const float center_y = pos.y + height * 0.5f;
++    auto* draw = ImGui::GetWindowDrawList();
+     if (icon) {
+-      ImGui::Image(icon->GetTexRef(), ImVec2(metrics.icon_size, metrics.icon_size));
+-      ImGui::SameLine();
++      const ImVec2 at{pos.x + padding, center_y - icon_size * 0.5f};
++      draw->AddImageRounded(icon->GetTexRef(), at, {at.x + icon_size, at.y + icon_size},
++                            {0, 0}, {1, 1}, color(1, 1, 1), 5.0f * scale);
+     }
++    const ImVec2 text{pos.x + text_left, center_y - text_height * 0.5f};
++    draw->AddText(font, small_size, text, color(0.89f, 0.73f, 0.46f), kHeading);
++    draw->AddText(font, name_size, {text.x, text.y + small_size + line_gap},
++                  color(0.97f, 0.93f, 0.85f), name, nullptr, text_width);
+ 
+-    ImGui::BeginGroup();
+-    ImGui::PushStyleColor(ImGuiCol_Text, faded(s.title));
+-    ImGui::TextUnformatted("Achievement Unlocked");
+-    ImGui::PopStyleColor();
+-    ImGui::TextUnformatted(toast.achievement.label.c_str());
+-    ImGui::SameLine();
+-    ImGui::TextDisabled(" (%dG)", static_cast<int>(toast.achievement.gamerscore));
+-    ImGui::EndGroup();
++    const float badge_height = small_size + 9.0f * scale;
++    const ImVec2 badge{pos.x + width - padding - badge_width, center_y - badge_height * 0.5f};
++    draw->AddRectFilled(badge, {badge.x + badge_width, badge.y + badge_height},
++                        color(0.28f, 0.23f, 0.16f), 5.0f * scale);
++    draw->AddText(font, small_size, {badge.x + (badge_width - score_width) * 0.5f,
++                                   center_y - small_size * 0.5f},
++                  color(0.96f, 0.82f, 0.57f), score.c_str());
+   }
+   ImGui::End();
+   ImGui::PopStyleColor();
+-  ImGui::PopStyleVar();
++  ImGui::PopStyleVar(3);
+   return true;
+ }
+ 
+diff --git a/src/xam/achievement_manager.cpp b/src/xam/achievement_manager.cpp
+index 6b28d43..be93d95 100644
+--- a/src/xam/achievement_manager.cpp
++++ b/src/xam/achievement_manager.cpp
+@@ -15,6 +15,21 @@
+ #include <toml++/toml.hpp>
+ 
+ namespace rex::xam {
++namespace {
++
++Result<void> WriteUnlocks(const std::filesystem::path& path,
++                          const std::unordered_map<u32, u64>& unlocked) {
++  if (path.empty()) {
++    return Ok();
++  }
++  std::string content = "# Achievement unlock state managed by the ReXGlue runtime\n\n";
++  for (const auto& [id, filetime] : unlocked) {
++    content += std::format("[unlocked.{}]\nfiletime = {}\n\n", id, filetime);
++  }
++  return platform::WriteHostFile(path, content);
++}
++
++}  // namespace
+ 
+ std::filesystem::path ResolveUnlockSavePath(const std::filesystem::path& user_root, u32 title_id) {
+   return platform::ResolveEntryCase(platform::ResolveEntryCase(user_root, "achievements"),
+@@ -259,20 +274,26 @@ void AchievementManager::SaveUnlockState() const {
+     save_path = unlock_save_path_;
+     unlocked = unlocked_achievements_;
+   }
+-  if (save_path.empty()) {
+-    return;
++  if (auto written = WriteUnlocks(save_path, unlocked); !written) {
++    REXSYS_WARN("Achievement save: {}", written.error().message);
+   }
++}
+ 
+-  std::string content = "# Achievement unlock state managed by the ReXGlue runtime\n\n";
+-  for (const auto& [id, filetime] : unlocked) {
+-    content += std::format("[unlocked.{}]\nfiletime = {}\n\n", id, filetime);
++Result<void> AchievementManager::ResetAchievement(u32 id) {
++  std::lock_guard save_lock(save_mutex_);
++  std::lock_guard lock(mutex_);
++  if (std::ranges::find(achievements_, id, &Achievement::id) == achievements_.end()) {
++    return Err(ErrorCategory::kValidation, "unknown achievement");
+   }
+-
+-  auto written = rex::platform::WriteHostFile(
+-      save_path, std::span(reinterpret_cast<const u8*>(content.data()), content.size()));
++  auto unlock = unlocked_achievements_.extract(id);
++  if (unlock.empty()) {
++    return Ok();
++  }
++  auto written = WriteUnlocks(unlock_save_path_, unlocked_achievements_);
+   if (!written) {
+-    REXSYS_WARN("Achievement save: {}", written.error().message);
++    unlocked_achievements_.insert(std::move(unlock));
+   }
++  return written;
+ }
+ 
+ void AchievementManager::DispatchCallbacks(
+diff --git a/src/xam/achievement_manager.h b/src/xam/achievement_manager.h
+index e207ae7..a86f638 100644
+--- a/src/xam/achievement_manager.h
++++ b/src/xam/achievement_manager.h
+@@ -50,6 +50,7 @@ class AchievementManager final : public rex::xam::IAchievementManager {
+   void LoadUnlockState() override;
+   void LoadUnlockStateFrom(const std::filesystem::path& user_root, u32 title_id) override;
+   void SaveUnlockState() const override;
++  [[nodiscard]] Result<void> ResetAchievement(u32 id) override;
+ 
+  private:
+   static u64 GetCurrentFileTime();
