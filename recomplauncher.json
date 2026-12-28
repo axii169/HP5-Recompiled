@@ -1,0 +1,242 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "HP5 Recompiled",
+  "repo": "axii169/HP5-Recompiled",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Harry Potter and the Order of the Phoenix for Xbox 360 (US or Europe)",
+      "help": "Choose a disc image or the folder containing default.xex and the BIG archives. The disc needs the original English resources.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "iso",
+            "xiso"
+          ]
+        },
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "file": "default.xex",
+        "xdvdfs": "default.xex",
+        "ids": [
+          "45410819"
+        ]
+      }
+    },
+    {
+      "id": "dlss",
+      "role": "runtime",
+      "label": "NVIDIA DLSS for DLAA",
+      "shared": "nvidia.dlss",
+      "optional": true
+    }
+  ],
+  "start": {
+    "program": [
+      "HP5.Recompiled.exe"
+    ],
+    "args": [
+      "--play",
+      "--dlss={input:dlss}"
+    ],
+    "opens": "game"
+  },
+  "prepare": {
+    "program": [
+      "HP5.Recompiled.exe"
+    ],
+    "args": [
+      "--prepare",
+      "--game={input:game}"
+    ],
+    "label": "Build HP5 from your Xbox 360 copy",
+    "keeps_copy": true,
+    "done": [
+      "{data}/game/.hp5-ready",
+      "{data}/game/.runtime",
+      "{data}/game/assets/.xex",
+      "{data}/game/hp5.exe",
+      "{data}/game/rexui.dll",
+      "{data}/game/rexgpu-xenos-d3d12.dll",
+      "{data}/game/assets/default.xex",
+      "{data}/game/assets/data.big",
+      "{data}/game/assets/data2.big",
+      "{data}/game/assets/data3.big",
+      "{data}/game/assets/movies.big",
+      "{data}/game/assets/movies2.big",
+      "{data}/game/assets/music.big"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{data}/settings/hp5.toml" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "mode",
+      "label": "Display mode",
+      "group": "Display",
+      "choices": [
+        { "label": "Fullscreen", "set": { "hp5/window_mode": "'fullscreen'", "ui/fullscreen": "true" } },
+        { "label": "Windowed", "set": { "hp5/window_mode": "'windowed'", "ui/fullscreen": "false" } }
+      ],
+      "defaults": { "hp5/window_mode": "'fullscreen'", "ui/fullscreen": "true" }
+    },
+    {
+      "id": "window",
+      "label": "Window resolution",
+      "group": "Display",
+      "when": {
+        "ui/fullscreen": "false"
+      },
+      "choices": [
+        { "label": "Default", "set": { "ui/window_width": "0", "ui/window_height": "0" } },
+        { "label": "1280 × 720", "set": { "ui/window_width": "1280", "ui/window_height": "720" } },
+        { "label": "1600 × 900", "set": { "ui/window_width": "1600", "ui/window_height": "900" } },
+        { "label": "1920 × 1080", "set": { "ui/window_width": "1920", "ui/window_height": "1080" } },
+        { "label": "2560 × 1440", "set": { "ui/window_width": "2560", "ui/window_height": "1440" } },
+        { "label": "3840 × 2160", "set": { "ui/window_width": "3840", "ui/window_height": "2160" } }
+      ],
+      "defaults": { "ui/window_width": "0", "ui/window_height": "0" }
+    },
+    {
+      "id": "render",
+      "label": "Render resolution",
+      "group": "Display",
+      "choices": [
+        { "label": "1280 × 720", "set": { "gpu/resolution_scale_x": "1", "gpu/resolution_scale_y": "1" } },
+        { "label": "2560 × 1440", "set": { "gpu/resolution_scale_x": "2", "gpu/resolution_scale_y": "2" } },
+        { "label": "3840 × 2160", "set": { "gpu/resolution_scale_x": "3", "gpu/resolution_scale_y": "3" } }
+      ],
+      "defaults": { "gpu/resolution_scale_x": "1", "gpu/resolution_scale_y": "1" }
+    },
+    {
+      "id": "aa",
+      "label": "Antialiasing",
+      "group": "Display",
+      "help": "DLAA requires an RTX GPU and the optional NVIDIA DLSS runtime in Easy Setup.",
+      "choices": [
+        { "label": "Off", "set": { "gpu.xenos/swap_post_effect": "'none'" } },
+        { "label": "FXAA", "set": { "gpu.xenos/swap_post_effect": "'fxaa'" } },
+        { "label": "SMAA", "set": { "gpu.xenos/swap_post_effect": "'smaa'" } },
+        { "label": "FSR 3.1 Native AA", "set": { "gpu.xenos/swap_post_effect": "'fsr_native'" } },
+        { "label": "DLAA", "set": { "gpu.xenos/swap_post_effect": "'dlaa'" } }
+      ],
+      "defaults": { "gpu.xenos/swap_post_effect": "'none'" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "gpu/vsync": "false" } },
+        { "label": "On", "set": { "gpu/vsync": "true" } }
+      ],
+      "defaults": { "gpu/vsync": "true" }
+    },
+    {
+      "id": "fps",
+      "label": "Frame limit",
+      "group": "Display",
+      "help": "Pre-rendered videos stay at 30 FPS.",
+      "choices": [
+        { "label": "Uncapped", "set": { "gpu/frame_limit": "0.0" } },
+        { "label": "30 FPS", "set": { "gpu/frame_limit": "30.0" } },
+        { "label": "60 FPS", "set": { "gpu/frame_limit": "60.0" } }
+      ],
+      "defaults": { "gpu/frame_limit": "0.0" }
+    },
+    {
+      "id": "bloom",
+      "label": "Bloom",
+      "group": "Effects",
+      "choices": [
+        { "label": "Off", "set": { "hp5/bloom": "false" } },
+        { "label": "On", "set": { "hp5/bloom": "true" } }
+      ],
+      "defaults": { "hp5/bloom": "true" }
+    },
+    {
+      "id": "gtao",
+      "label": "Ambient occlusion (GTAO)",
+      "group": "Effects",
+      "choices": [
+        { "label": "Off", "set": { "hp5/gtao": "false" } },
+        { "label": "On", "set": { "hp5/gtao": "true" } }
+      ],
+      "defaults": { "hp5/gtao": "false" }
+    },
+    {
+      "id": "depth_of_field",
+      "label": "Depth of field in conversations",
+      "group": "Effects",
+      "choices": [
+        { "label": "Off", "set": { "hp5/depth_of_field": "false" } },
+        { "label": "On", "set": { "hp5/depth_of_field": "true" } }
+      ],
+      "defaults": { "hp5/depth_of_field": "false" }
+    },
+    {
+      "id": "color_grading",
+      "label": "Film colors",
+      "group": "Effects",
+      "choices": [
+        { "label": "Off", "set": { "hp5/color_grading": "false" } },
+        { "label": "On", "set": { "hp5/color_grading": "true" } }
+      ],
+      "defaults": { "hp5/color_grading": "false" }
+    },
+    {
+      "id": "vibration",
+      "label": "Controller vibration",
+      "group": "Controls",
+      "choices": [
+        { "label": "Off", "set": { "hid/vibration": "false" } },
+        { "label": "On", "set": { "hid/vibration": "true" } }
+      ],
+      "defaults": { "hid/vibration": "true" }
+    }
+  ],
+  "saves": [
+    "{data}/saves",
+    "{data}/settings/hp5.toml"
+  ],
+  "folders": {
+    "game": [
+      {
+        "path": "{data}/game"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "logs",
+      "label": "Open Logs Folder",
+      "open": "logs"
+    }
+  ],
+  "exit_codes": {
+    "20": "Choose a complete Xbox 360 copy with the original English resources.",
+    "21": "Run Easy Setup to build or repair the game."
+  },
+  "system": {
+    "minimum": {
+      "os": "Windows x64",
+      "storage": "22 GiB of free space"
+    }
+  }
+}

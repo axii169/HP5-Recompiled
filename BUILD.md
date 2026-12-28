@@ -20,6 +20,38 @@ Use the **x64 Native Tools Command Prompt for VS 2022** with the C++ tools and W
 
 To test changes to the game, copy the contents of `out\game` into a **separate copy** of an installed Game directory with the game data present. The rebuilt launcher still installs the published 0.7.2 payload. Building it does not package local game changes or publish an update. For a clean rebuild, start with an empty `out` directory.
 
+## RecompLauncher ZIP
+
+Use the same two pinned downloads from step 2. Packaging needs no game disc or XEX. The player supplies their own copy during Easy Setup. The game uses the [native Xbox 360 bridge](https://github.com/elripalda/RecompAchievements/blob/main/docs/adding-it.md) and has no RetroAchievements login.
+
+1. Check out the game SDK into the ignored inputs folder.
+
+   ```bat
+   git clone https://github.com/elripalda/RecompAchievements.git inputs\RecompAchievements
+   git -C inputs\RecompAchievements checkout --detach 493eca89f4951a6055008bcdba83e00ed39aeae5
+   ```
+
+2. Follow the renderer instructions below to apply both ReXGlue patches. Build the Release x64 `rexui` target and copy its `rexui.dll` into `inputs`. The [toast patch](renderer/quiet-toasts.patch) lets the launcher take over notifications while the SDK is connected. Both the SDK checkout and the DLL are optional for an ordinary standalone build.
+3. From PowerShell 7 with the x64 MSVC environment loaded, run the packaging script. Supply the path to [the official schema](https://github.com/elripalda/RecompLauncher/blob/main/docs/recomplauncher.schema.json). Use a fresh `out/portable` for each release.
+
+   ```powershell
+   ./package.ps1 -SchemaFile ../RecompLauncher/docs/recomplauncher.schema.json
+   ```
+
+4. The release asset is **only** `out/HP5-Recompiled-0.7.2-Windows-x64.zip`. Its top level contains `HP5.Recompiled.exe`, `recomplauncher.json`, the offline kit and licenses. Keep the unpacked work directory private. It contains the original bootstrap inputs. Check redistribution terms for compiler and runtime components before publication.
+
+The same program handles both steps. `--prepare --game="path to a disc image or folder"` generates and checks the game, then `--play` starts it directly. On an update, `--prepare` reuses the verified archives. The saved kit digest avoids recompiling an unchanged build. Setup and Play use `RECOMPLAUNCHER_DATA`, falling back to `recompdata` next to the program. The portable executable has no self-update UI or game downloads. The standalone launcher exits before update and repair code when `RECOMPLAUNCHER=1`.
+
+### Checking the portable build
+
+Run the following test with your own copy. It creates a fresh installation under `out/`, checks the packaged manifest, tries an invalid input, prepares twice, then starts the game against a private local pipe. It checks the Xbox 360 catalog and a pre-existing unlock without sending anything to a player account.
+
+```powershell
+./tests/recomplauncher.ps1 -Game 'D:\Games\HP5.iso' -SchemaFile ../RecompLauncher/docs/recomplauncher.schema.json
+```
+
+[The bridge regression](tests/recomp_achievements.cpp) runs with `RL_ACH_TEST` and an in-memory ReXGlue achievement manager. Compile it as C++23 with `src/hp5_recomp.cpp`, `HP5_RECOMP_ACHIEVEMENTS` defined, the ReXGlue source and SDK include paths, and the RecompAchievements includes. Link the Release `achievement_manager.cpp.obj` from ReXGlue, `rexbase.lib` and `rl_achievements.lib`. Run it in a scratch folder with the runtime DLLs available. It checks earlier and live unlocks, duplicate events, save-load reporting and debug actions.
+
 ## Working on the renderer
 
 The default build uses the release runtime. To modify the SDK itself, start with a clean checkout of [ReXGlue v0.13.1](https://github.com/rexglue/rexglue-sdk/tree/0834472ee354e10b90555019c89a921dc14369f0) including its submodules. From the HP5 repository root run
