@@ -1,4 +1,5 @@
 #include "hp5_input.h"
+#include "hp5_recomp.h"
 
 #include <algorithm>
 #include <array>
@@ -270,6 +271,7 @@ void UpdateInput(X_INPUT_STATE& state, std::string_view page) {
     const auto info = input->GetPadInfo(0);
     session.sony = info && (info->vendor == 0x054c || info->type == PadType::kPS3 ||
                             info->type == PadType::kPS4 || info->type == PadType::kPS5);
+    if (!info) session.sony = recomp::Environment("RECOMPLAUNCHER_PAD", "playstation");
     session.next_pad_query = now + std::chrono::milliseconds(750);
   }
   if (pad_used) {

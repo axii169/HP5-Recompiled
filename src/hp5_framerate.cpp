@@ -1,4 +1,5 @@
 #include "hp5_framerate.h"
+#include "hp5_recomp.h"
 
 #include <algorithm>
 #include <bit>
@@ -41,6 +42,7 @@ void hp5::SetFrameratePage(std::string_view page) {
 // wall time reaches it, even when the next simulation deadline lies ahead.
 REX_MIDASM_HOOK(ScheduleHp5Frame, (PPCRegister& deadline, PPCRegister& available_time,
                                   u64 previous_frame, const u8* clock, const u8* timing)) {
+  hp5::recomp::Frame();
   const auto limit = graphics_settings ? graphics_settings->frame_limit.Get() : 0.0;
   const bool movie_active = timing[kMovieActiveOffset] != 0;
   playing_video = movie_active;

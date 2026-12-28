@@ -157,6 +157,9 @@ u32 ChoiceSlot(u32 row, u32 index) {
 }
 
 size_t ChoiceCount(u32 row) {
+#ifdef HP5_PORTABLE
+  if (kRows[row].setting == "hp5.text_language" || kRows[row].setting == "hp5.voice_language") return 1;
+#endif
   if (!smaa_supported) {
     if (kRows[row].setting == "hp5.gtao" || kRows[row].slot <= 10) return 1;
   }

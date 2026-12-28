@@ -16,7 +16,13 @@
 namespace {
 using Text = std::u16string_view;
 struct KeyTexture { const u8* data; int size; bool bc3; };
+#ifdef HP5_PORTABLE
+constexpr KeyTexture keys[11]{};
+constexpr bool pc_icons = false;
+#else
 #include "hp5_pc_keys.inc"
+constexpr bool pc_icons = true;
+#endif
 
 struct Pixel { unsigned a, r, g, b; };
 Pixel RGB565(unsigned c) {
@@ -122,7 +128,7 @@ void hp5::PrepareGlyphs(rex::kernel::TitleRuntime& title) {
   auto tiles=memory.GetWritableSpan(*address,bytes);
   if (!tiles) return;
   for(unsigned i=0;i<std::size(keys);++i) {
-    FillTile(tiles->data()+4096*i,i,false);
+    if (pc_icons) FillTile(tiles->data()+4096*i,i,false);
     if (i<11) FillTile(tiles->data()+4096*(kSonyOffset+i),i,true);
   }
   pc_page=(*address & 0x1fffffff)>>12;
@@ -137,7 +143,7 @@ void hp5::SelectGlyphs(bool keyboard, bool sony) {
   ps_prompts.store(!keyboard && sony,std::memory_order_relaxed);
   if (!pc_page) return;
   // The driver masks the family flag before binding the physical tile.
-  unsigned next = keyboard ? pc_page : sony ? ((pc_page + kSonyOffset) | 0x80000000u) : 0;
+  unsigned next = keyboard ? (pc_icons ? pc_page : 0) : sony ? ((pc_page + kSonyOffset) | 0x80000000u) : 0;
   if (active_page!=next) { set_page(next);active_page=next; }
 }
 
@@ -203,7 +209,7 @@ void WithKeyboardPrompts(PPCContext& ctx, u8* base, u32 descriptor, Draw draw) {
   size_t output = 0;
   bool changed = false;
   auto append = [&](Text label, Text icon) {
-    if (!pc_page || sony) {
+    if (!pc_icons || !pc_page || sony) {
       if (output+label.size()>=translated.size()) return false;
       std::ranges::copy(label,translated.begin()+output);
       output+=label.size();

@@ -15,6 +15,7 @@
 #include "hp5_input.h"
 #include "hp5_options.h"
 #include "hp5_pause.h"
+#include "hp5_recomp.h"
 #include "menus.h"
 #include "version.h"
 #include "hp5_text.h"
@@ -69,8 +70,13 @@ class Hp5App : public rex::app::TitleApp {
       return rex::Ok();
     }
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "title.game_root",
-                                  (project_root / "assets").string()));
-    REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "app.root", project_root.string()));
+                                  rex::string::PathToUTF8(project_root / "assets")));
+#ifdef HP5_PORTABLE
+    const auto data_root = project_root.parent_path();
+#else
+    const auto& data_root = project_root;
+#endif
+    REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "app.root", rex::string::PathToUTF8(data_root)));
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "app.user_root", "{app.root}/saves"));
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "app.cache_root", "{app.root}/cache"));
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "app.config_file",
@@ -96,7 +102,12 @@ class Hp5App : public rex::app::TitleApp {
     };
     if (!mode.empty()) {
       set_initial("ui.fullscreen", mode == "fullscreen" ? "true" : "false");
+    } else if (hp5::recomp::Environment("RECOMPLAUNCHER_MODE", "bigpicture")) {
+      set_initial("ui.fullscreen", "true");
+    } else if (hp5::recomp::Environment("RECOMPLAUNCHER_MODE", "desktop")) {
+      set_initial("ui.fullscreen", "false");
     }
+#ifndef HP5_PORTABLE
     const auto text = preferences_.text_language.Get().empty()
                           ? preferences_.language.Get() : preferences_.text_language.Get();
     const auto voice = preferences_.voice_language.Get().empty()
@@ -132,6 +143,7 @@ class Hp5App : public rex::app::TitleApp {
         REXLOG_WARN("HP5: localized game data could not be found");
       }
     }
+#endif
     return requirements;
   }
 
@@ -199,7 +211,18 @@ class Hp5App : public rex::app::TitleApp {
     REX_TRY_VOID(hp5::PrepareOptions(title, GetUI().GetVideoMode(), russian_,
                                      GetGraphics().GetDriverName() == "d3d12"));
     REX_TRY_VOID(hp5::PreparePauseMenu(title, GetUI(), russian_));
+    hp5::recomp::Start(title.GetAchievementManager());
     return TitleApp::OnTitleLaunch(title);
+  }
+
+  void OnTitleExit(rex::kernel::TitleExitReason reason) override {
+    hp5::recomp::Stop();
+    TitleApp::OnTitleExit(reason);
+  }
+
+  void OnStop() override {
+    hp5::recomp::Stop();
+    TitleApp::OnStop();
   }
 
  private:

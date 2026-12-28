@@ -1,6 +1,7 @@
 #include "hp5_ui_text.h"
 #include "menus.h"
 #include "hp5_debug.h"
+#include "hp5_recomp.h"
 #include "hp5_input.h"
 
 #include <algorithm>
@@ -55,6 +56,7 @@ class DebugMenu final : public rex::ui::DialogBase {
   explicit DebugMenu(bool russian) : russian_(russian) {}
   bool WantsExclusiveInput() const override { return true; }
   void OnShow() override {
+    hp5::recomp::DebugTools();
     confirm_jump_ = false;
     achievement_id_ = 0;
     achievement_status_ = nullptr;
@@ -181,7 +183,9 @@ class DebugMenu final : public rex::ui::DialogBase {
     if (ImGui::Button(tr("Unlock and notify", "Выдать и показать уведомление"))) {
       using rex::xam::AchievementNotification;
       using rex::xam::AchievementUnlockResult;
+      recomp::testing_unlock = true;
       const auto result = manager->UnlockAchievement(achievement_id_, AchievementNotification::kShow);
+      recomp::testing_unlock = false;
       switch (result) {
         case AchievementUnlockResult::kUnlocked:
           achievement_status_ = tr("Achievement unlocked.", "Достижение получено.");

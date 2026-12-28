@@ -1,4 +1,5 @@
 #include "hp5_debug.h"
+#include "hp5_recomp.h"
 #include "hp5_framerate.h"
 #include "hp5_input.h"
 #include "hp5_options.h"
@@ -153,6 +154,16 @@ void ResetChapterJump() {
 }
 
 }  // namespace hp5
+
+// HP5's XamContentCreateEx wrapper. Only open requests for saved games,
+// not new saves, enumeration, or failed attempts to open an empty slot.
+REX_HOOK_RAW(sub_826891E8) {
+  const auto disposition = ctx.r6.u32 & 0xf;
+  const bool loading = ctx.r5.u32 && (disposition == 3 || disposition == 4) &&
+                       REX_LOAD_U32(ctx.r5.u32 + 4) == 1;
+  __imp__sub_826891E8(ctx, base);
+  if (loading && (ctx.r3.u32 == 0 || ctx.r3.u32 == 997)) hp5::recomp::SaveLoaded();
+}
 
 // The transition routine takes the successor of the entry returned by the
 // level lookup. Redirect that one lookup only, leaving the current save and

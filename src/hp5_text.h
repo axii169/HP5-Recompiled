@@ -19,7 +19,7 @@
 namespace hp5::text {
 namespace fs = std::filesystem;
 inline std::string SystemLanguage() {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(HP5_PORTABLE)
   if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN) return "ru";
 #endif
   return "en";
