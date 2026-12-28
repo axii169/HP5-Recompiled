@@ -81,6 +81,7 @@ void normalize(const Catalog& files,const Path& dest,Downloader fetch){
     }
     check(fallbackAt==englishPackage.bytes&&plan.peek()==EOF);
     if(!missing.empty()){
+        if(!fetch)throw Str(L"This disc is missing original English resources. Supply a complete US or European English Xbox 360 copy.");
         auto english=package(englishPackage,{L"Английские ресурсы",15,20},fetch);
         std::ifstream src(english,std::ios::binary);
         for(const auto& part:missing){

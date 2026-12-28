@@ -24,7 +24,8 @@ void unpack(const Path& input,const Path& dest,bool showProgress=true){
         Path rel(name);
         check(!rel.has_root_path()&&name.find(u8':')==name.npos);
         for(auto& part:rel)check(part!=".."&&part!=".");
-        auto file=dest/rel;
+        // Archive names use '/', which extended-length Win32 paths reject.
+        auto file=(dest/rel).make_preferred();
         fs::create_directories(file.parent_path());
         std::ofstream out(file,std::ios::binary);
         u64 size=get<u64>(in);
@@ -99,7 +100,7 @@ struct Handle{
     HANDLE h;
     ~Handle(){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);}
 };
-void build(const Path& dir){
+void build(const Path& dir,bool portable=false){
     SECURITY_ATTRIBUTES sa{sizeof sa,nullptr,TRUE};
     Handle log{CreateFileW((root/L"build.log").c_str(),GENERIC_WRITE,FILE_SHARE_READ,&sa,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr)};
     check(log.h!=INVALID_HANDLE_VALUE);
@@ -110,6 +111,7 @@ void build(const Path& dir){
     MEMORYSTATUSEX mem{sizeof mem};GlobalMemoryStatusEx(&mem);
     auto jobs=std::clamp<DWORD>(std::min<DWORD>(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS),DWORD(mem.ullAvailPhys/(1100ull<<20))),1,8);
     Str line=L"cmd.exe /d /c ..\\kit\\build-game.cmd "+std::to_wstring(jobs);
+    if(portable)line+=L" portable";
     wchar_t systemDir[MAX_PATH];check(GetSystemDirectoryW(systemDir,MAX_PATH)!=0);
     check(CreateProcessW((Path(systemDir)/"cmd.exe").c_str(),line.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,dir.c_str(),&si,&pi),"Cannot start the local build.");
     Handle process{pi.hProcess},thread{pi.hThread};
@@ -126,7 +128,10 @@ void build(const Path& dir){
         }
     }
     DWORD rc=1;GetExitCodeProcess(pi.hProcess,&rc);
-    if(rc||!fs::is_regular_file(dir/"hp5.exe"))throw Str(L"Ошибка сборки. Подробности в build.log рядом с лаунчером.");
+    if(rc||!fs::is_regular_file(dir/"hp5.exe")){
+        if(portable)throw std::runtime_error("Compilation failed. See logs/build.log under the game's RecompLauncher data folder.");
+        throw Str(L"Ошибка сборки. Подробности в build.log рядом с лаунчером.");
+    }
 }
 #include "upgrade.h"
 bool russianLauncher(){return locale5::selected==locale5::index("ru");}

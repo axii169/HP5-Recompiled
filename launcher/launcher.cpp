@@ -448,6 +448,14 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
     return DefWindowProc(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
+    // Old standalone downloads have no offline build kit. Never enter their
+    // update, repair, language download or GUI flow under RecompLauncher.
+    wchar_t managed[2]{};
+    if(GetEnvironmentVariableW(L"RECOMPLAUNCHER",managed,2)==1&&managed[0]==L'1'){
+        constexpr char msg[]="Use the portable HP5 Recompiled ZIP for RecompLauncher.\n";
+        DWORD written;WriteFile(GetStdHandle(STD_ERROR_HANDLE),msg,sizeof(msg)-1,&written,nullptr);
+        return 2;
+    }
     wchar_t file[32768];GetModuleFileNameW(nullptr,file,32768);root=Path(file).parent_path();
     Handle lock{CreateMutexW(nullptr,TRUE,L"Local\\HP5RecompiledSetup")};
     if(GetLastError()==ERROR_ALREADY_EXISTS)return 1;
