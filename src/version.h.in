@@ -1,0 +1,4 @@
+#pragma once
+
+#define HP5_WINDOW_TITLE "@HP5_GAME_NAME@ (@HP5_DISPLAY_VERSION@)"
+#define HP5_ICON_RESOURCE 101
